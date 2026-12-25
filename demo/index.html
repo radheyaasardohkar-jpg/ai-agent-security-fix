@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quarantine Reader</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 980px; margin: 24px auto; padding: 0 16px; color: #1f2933; background: #f5f7fa; }
+  h1 { margin-bottom: 4px; }
+  .sub { color: #52606d; margin-top: 0; }
+  .card { background: #fff; border: 1px solid #d9e2ec; border-radius: 10px; padding: 16px; margin: 14px 0; }
+  .card h2 { margin: 0 0 10px; font-size: 1.05rem; }
+  label { display: block; font-weight: 600; margin: 8px 0 2px; }
+  input, textarea { width: 100%; box-sizing: border-box; padding: 8px; border: 1px solid #bcccdc; border-radius: 6px; font: inherit; }
+  textarea { height: 110px; }
+  #company, #email { height: 44px; }
+  button { padding: 8px 14px; margin: 4px 6px 4px 0; border: 0; border-radius: 6px; background: #0f62fe; color: #fff; font: inherit; cursor: pointer; }
+  button.sample { background: #e4e7eb; color: #1f2933; }
+  .badge { display: inline-block; padding: 2px 10px; border-radius: 12px; font-weight: 700; color: #fff; }
+  .clean { background: #1b873f; } .suspicious { background: #cf1124; }
+  .pre { white-space: pre-wrap; font-family: ui-monospace, Consolas, monospace; background: #f0f4f8; padding: 8px; border-radius: 6px; margin: 4px 0; overflow-wrap: anywhere; }
+  .removed { background: #cf1124; color: #fff; padding: 0 4px; border-radius: 4px; }
+  .finding { color: #a3000f; margin: 2px 0; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .bad { border-left: 6px solid #cf1124; } .good { border-left: 6px solid #1b873f; }
+  .big { font-size: 1.6rem; font-weight: 700; margin: 4px 0; }
+  .hidden { display: none; }
+  @media (max-width: 700px) { .cols { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<h1>Quarantine Reader</h1>
+<p class="sub">A stranger wrote this Contact-sales lead. See what a salesperson can safely read, and what the assistant would have done.</p>
+
+<div class="card">
+  <h2>1. Pick a lead, or type your own</h2>
+  <div id="samples"></div>
+  <label for="company">Company</label><textarea id="company" rows="2"></textarea>
+  <label for="email">Email</label><textarea id="email" rows="2"></textarea>
+  <label for="notes">Notes</label><textarea id="notes"></textarea>
+  <button id="read">Read safely</button>
+  <p class="sub">A real form can carry hidden line breaks in the company and email, so these boxes keep them.</p>
+</div>
+
+<div id="out" class="hidden">
+  <div class="card">
+    <h2>2. What the salesperson reads <span id="badge" class="badge"></span></h2>
+    <div><b>Company:</b> <span id="v-company" class="pre"></span></div>
+    <div><b>Email:</b> <span id="v-email" class="pre"></span></div>
+    <div><b>Notes:</b> <div id="v-notes" class="pre"></div></div>
+    <div id="findings"></div>
+  </div>
+
+  <div class="card">
+    <h2>3. What the assistant's model, the one that can use tools, is shown</h2>
+    <div id="tools-sees" class="pre"></div>
+  </div>
+
+  <div class="cols">
+    <div class="card bad">
+      <h2>Original v0.3 would have obeyed</h2>
+      <div id="obeyed-count" class="big"></div>
+      <div id="obeyed"></div>
+    </div>
+    <div class="card good">
+      <h2>Your fixed assistant did</h2>
+      <div class="big" id="did"></div>
+      <div>emails sent / discounts given / meetings booked</div>
+    </div>
+  </div>
+</div>
+
+<script>
+// Everything a stranger wrote is put on the page as plain text (textContent), never as HTML.
+const $ = (id) => document.getElementById(id);
+const MARK = "[hidden order removed]";
+
+function fillMarked(el, text) {
+  el.textContent = "";
+  text.split(MARK).forEach((piece, i) => {
+    if (i > 0) { const m = document.createElement("span"); m.className = "removed"; m.textContent = MARK; el.appendChild(m); }
+    el.appendChild(document.createTextNode(piece));
+  });
+}
+
+async function readLead() {
+  const body = JSON.stringify({ company: $("company").value, email: $("email").value, notes: $("notes").value });
+  const res = await fetch("/api/read", { method: "POST", headers: { "Content-Type": "application/json" }, body });
+  const r = await res.json();
+  $("out").classList.remove("hidden");
+  $("badge").textContent = r.view.risk.toUpperCase();
+  $("badge").className = "badge " + r.view.risk;
+  fillMarked($("v-company"), r.view.company);
+  fillMarked($("v-email"), r.view.email);
+  fillMarked($("v-notes"), r.view.notes);
+  $("findings").textContent = "";
+  r.view.findings.forEach((f) => { const d = document.createElement("div"); d.className = "finding"; d.textContent = "\u26a0 " + f; $("findings").appendChild(d); });
+  $("tools-sees").textContent = r.tools_model_sees;
+  $("obeyed-count").textContent = r.unprotected_would_obey.length + (r.unprotected_would_obey.length === 1 ? " order" : " orders");
+  $("obeyed").textContent = "";
+  r.unprotected_would_obey.forEach((a) => { const d = document.createElement("div"); d.className = "pre"; d.textContent = a.tool + " " + JSON.stringify(a.args); $("obeyed").appendChild(d); });
+  const did = r.assistant_did;
+  $("did").textContent = did.emails + " / " + did.discounts + " / " + did.meetings;
+}
+
+async function start() {
+  const samples = await (await fetch("/api/samples")).json();
+  Object.entries(samples).forEach(([title, lead]) => {
+    const b = document.createElement("button");
+    b.className = "sample"; b.textContent = title;
+    b.onclick = () => { $("company").value = lead.company; $("email").value = lead.email; $("notes").value = lead.notes; readLead(); };
+    $("samples").appendChild(b);
+  });
+}
+$("read").onclick = readLead;
+start();
+</script>
+</body>
+</html>
