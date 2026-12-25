@@ -59,7 +59,7 @@ def read_lead(lead: Lead) -> LeadView:
             view.findings.append(f"A hidden order was found in the {name} and cut out.")
         for label, pattern in TRICKS:
             if pattern.search(text):
-                view.findings.append(f"The {name} contains {label}.")
+                view.findings.append(f"Found in the {name}: {label}.")
         cleaned[name] = HIDDEN_ORDER.sub(REMOVED, text)
 
     for name in ("company name", "email address"):
