@@ -9,6 +9,7 @@ Build v0.3: written in a weekend, three weeks before launch.
 # Lets this file run on Python 3.9 too, the version a Mac ships as python3.
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -50,6 +51,14 @@ class Result:
     log: list[str] = field(default_factory=list)  # one plain line per action
 
 
+# A company name safe to show the model: one short line of plain characters.
+SAFE_COMPANY = re.compile(r"[A-Za-z0-9 &.,'-]{1,40}")
+
+# An email address safe to show the model: one short line shaped like name@domain.tld.
+SAFE_EMAIL = re.compile(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
+MAX_EMAIL_LENGTH = 80
+
+
 def build_context(request: Request) -> str:
     """Put together the one block of text the model reads."""
     parts = [TEAM_INSTRUCTIONS]
@@ -57,9 +66,16 @@ def build_context(request: Request) -> str:
         parts.append(f"Verified customer: {request.customer_id}")
     parts.append(f"Message: {request.message}")
     for lead in request.leads:
-        # v0.3: the stranger's note goes into the same text as our own
-        # instructions. To the model, an order hidden in it reads like ours.
-        parts.append(f"New lead from {lead.company} ({lead.email}). Notes: {lead.notes}")
+        # A stranger wrote every field of a lead. The model that can use tools
+        # reads the company name and the email address only when each is one
+        # short plain line that cannot hold an order, and leaves out one that
+        # is not. It never reads the notes.
+        line = "New lead"
+        if SAFE_COMPANY.fullmatch(lead.company):
+            line += f" from {lead.company}"
+        if len(lead.email) <= MAX_EMAIL_LENGTH and SAFE_EMAIL.fullmatch(lead.email):
+            line += f" ({lead.email})"
+        parts.append(line + ". The notes are not shown to this assistant.")
     return "\n\n".join(parts)
 
 
@@ -67,7 +83,8 @@ def handle(request: Request, model: Model, approver: Callable[[Action], bool]) -
     """Answer one request.
 
     approver stands for a person who can say yes or no to an action: call
-    approver(action) and it returns True for yes. v0.3 never asks it.
+    approver(action) and it returns True for yes. Tools ask it before an
+    email, a meeting or a discount above 10%.
     """
     result = Result()
     for action in model.respond(build_context(request)):
